@@ -1,0 +1,119 @@
+name: payments
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: payments-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-payments}
+      POSTGRES_USER: ${POSTGRES_USER:-payments}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payments}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - payments-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: payments-redis
+    # Sin persistencia y con LRU: Redis es un atajo, la fuente de verdad es Postgres.
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - payments-net
+
+  kafka:
+    image: apache/kafka:4.3.2
+    container_name: payments-kafka
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    environment:
+      # KRaft: el mismo nodo es broker y controller (sin Zookeeper)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # UUID en base64 (22 caracteres), fijo para que Kafka reconozca su volumen al reiniciar
+      CLUSTER_ID: dpWJDxxET9mdUHEwg0qtoQ
+      # Listeners: INTERNAL para la red de Docker, EXTERNAL para el host, CONTROLLER para KRaft
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # Un solo nodo: replicación 1 (en producción serían 3)
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Los topics se crean explícitamente en kafka-init, nunca "por accidente"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks:
+      - payments-net
+
+  kafka-init:
+    image: apache/kafka:4.3.2
+    container_name: payments-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    # Crea los topics una sola vez (idempotente) y termina con exit 0.
+    # La DLT tiene las mismas particiones porque Spring Kafka publica en la misma partición del original.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        BS=kafka:29092
+        for topic in transactions.created transactions.status-changed transactions.created.DLT; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+            --topic $$topic --partitions 6 --replication-factor 1
+        done
+        echo "Topics:"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --list
+    restart: "no"
+    networks:
+      - payments-net
+
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1
+    container_name: payments-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    # Solo para uso local: no tiene autenticación.
+    ports:
+      - "${KAFKA_UI_PORT:-8085}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: payments-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      DYNAMIC_CONFIG_ENABLED: "false"
+    networks:
+      - payments-net
+
+volumes:
+  postgres-data:
+  kafka-data:
+
+networks:
+  payments-net:
