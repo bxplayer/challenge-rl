@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payments API · consola de prueba</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --surface: #fff; --ink: #18202c; --muted: #5d6776; --line: #dde1e7;
+    --accent: #2f4fd6; --accent-soft: #e7ecff;
+    --ok: #1d7f4f; --ok-soft: #e2f3ea; --bad: #b83232; --bad-soft: #fbe4e4;
+    --warn: #9a5b00; --warn-soft: #fbefd9; --rev: #6c3fbf; --rev-soft: #efe7fb;
+    --info: #2b66c4; --info-soft: #e3edfb; --idle: #626c7b; --idle-soft: #eceef2;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
+           padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  h1 { margin: 0; font-size: 1.15rem; }
+  h2 { margin: 0 0 12px; font-size: 1rem; }
+  main { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.6fr); gap: 20px; padding: 20px 24px; max-width: 1500px; margin: 0 auto; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .col { display: grid; gap: 20px; align-content: start; min-width: 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  label { font-size: .8rem; color: var(--muted); display: grid; gap: 4px; }
+  select, input, textarea, button { font: inherit; }
+  select, input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+  textarea { width: 100%; min-height: 190px; padding: 10px; border: 1px solid var(--line); border-radius: 6px;
+             font-family: var(--mono); font-size: 12.5px; resize: vertical; }
+  button { cursor: pointer; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  .mono { font-family: var(--mono); font-size: .82rem; }
+  pre.out { margin: 10px 0 0; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+            font-family: var(--mono); font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .conn { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+  .dot.off { background: var(--bad); }
+  .scenarios { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  .scenarios button { text-align: left; display: grid; gap: 2px; padding: 8px 10px; }
+  .scenarios small { color: var(--muted); font-size: .76rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.flash td { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font: 600 .72rem var(--mono); white-space: nowrap; }
+  .PENDING { background: var(--idle-soft); color: var(--idle); }
+  .PROCESSING { background: var(--info-soft); color: var(--info); }
+  .COMPLETED { background: var(--ok-soft); color: var(--ok); }
+  .FAILED, .COMPENSATION_FAILED { background: var(--bad-soft); color: var(--bad); }
+  .COMPENSATING { background: var(--warn-soft); color: var(--warn); }
+  .REVERSED { background: var(--rev-soft); color: var(--rev); }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 12px; }
+  .events { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+  .events li { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; padding: 8px 10px; background: var(--bg); border-radius: 6px; font-size: .84rem; }
+  .events .time { font-family: var(--mono); font-size: .75rem; color: var(--muted); }
+  .status-line { font-weight: 600; }
+  .empty { color: var(--muted); font-size: .85rem; padding: 8px 0; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Payments API · consola de prueba</h1>
+  <div class="row">
+    <label>Usuario
+      <select id="user">
+        <option value="113411">113411 · USD (principal) y ARS</option>
+        <option value="113412">113412 · ARS (principal) y USD</option>
+        <option value="999999">999999 · cuenta bloqueada</option>
+      </select>
+    </label>
+    <span class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">Sin conectar</span></span>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card">
+      <h2>Nuevo pago</h2>
+      <div class="row" id="type-tabs" role="group" aria-label="Tipo de pago">
+        <button type="button" data-type="CARD" aria-pressed="true">Tarjeta</button>
+        <button type="button" data-type="BANK_TRANSFER" aria-pressed="false">Transferencia</button>
+        <button type="button" data-type="P2P" aria-pressed="false">P2P</button>
+      </div>
+      <p class="muted">El JSON es el del enunciado, con el usuario elegido arriba. Se puede editar antes de enviar.</p>
+      <textarea id="body" spellcheck="false" aria-label="Cuerpo del pedido"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="primary" id="send">Enviar (key nueva)</button>
+        <button type="button" id="retry" disabled>Reintentar con la misma key</button>
+      </div>
+      <p class="muted mono" id="key-info"></p>
+      <pre class="out" id="response" hidden></pre>
+    </section>
+
+    <section class="card">
+      <h2>Escenarios</h2>
+      <p class="muted">Cada botón crea un pago con los datos que fuerzan ese resultado en los simuladores.</p>
+      <div class="scenarios" id="scenarios"></div>
+    </section>
+
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>En vivo (SSE)</h2>
+      <p class="muted">Eventos que llegan por <span class="mono">/transactions/stream</span>. Abrí otra pestaña con el receptor para ver un P2P desde los dos lados.</p>
+      <ul class="events" id="events"><li class="empty" style="display:block">Todavía no llegó nada.</li></ul>
+    </section>
+
+    <section class="card">
+      <h2>Historial</h2>
+      <div class="filters">
+        <label>Tipo
+          <select id="f-type"><option value="">Todos</option><option>CARD</option><option>BANK_TRANSFER</option><option>P2P</option></select>
+        </label>
+        <label>Estado
+          <select id="f-status"><option value="">Todos</option><option>PENDING</option><option>PROCESSING</option><option>COMPLETED</option><option>FAILED</option><option>COMPENSATING</option><option>REVERSED</option><option>COMPENSATION_FAILED</option></select>
+        </label>
+        <label>Moneda <input id="f-currency" size="5" placeholder="USD"></label>
+        <label>Buscar <input id="f-q" size="14" placeholder="restaurante"></label>
+        <label>Orden
+          <select id="f-sort">
+            <option value="created_at,desc">Más recientes</option>
+            <option value="created_at,asc">Más antiguas</option>
+            <option value="amount,desc">Monto mayor</option>
+            <option value="amount,asc">Monto menor</option>
+            <option value="status,asc">Estado</option>
+          </select>
+        </label>
+        <button type="button" id="reload">Actualizar</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th class="num">Monto</th><th>Estado</th><th>Id</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="row" style="justify-content:space-between;margin-top:10px">
+        <span class="muted" id="page-info"></span>
+        <span class="row">
+          <button type="button" id="prev">← Anterior</button>
+          <button type="button" id="next">Siguiente →</button>
+        </span>
+      </div>
+      <p class="muted" id="history-error"></p>
+    </section>
+  </div>
+</main>
+
+<script>
+(() => {
+  const API = '/api/v1';
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const idOf = t => t.payment_id || t.transaction_id || t.transfer_id;
+
+  let user = $('user').value;
+  let type = 'CARD';
+  let lastKey = null;
+  let page = 0;
+  let stream = null;
+  let reloadTimer = null;
+
+  // ---------- Ejemplos del enunciado, con el usuario elegido ----------
+  const otherUser = () => (user === '113412' ? '113411' : '113412');
+  const examples = {
+    CARD: () => ({ type: 'CARD', card_id: '43211234', user_id: user, amount: 100, currency: 'USD',
+                   merchant: { name: 'Amazon', merchant_id: '12309' }, mcc_code: 5411 }),
+    BANK_TRANSFER: () => ({ type: 'BANK_TRANSFER', user_id: user, amount: 250, currency: 'EUR',
+                            bank_code: 'BANK123', recipient_account: 'DE89370400440532013000' }),
+    P2P: () => ({ type: 'P2P', sender_id: user, recipient_id: otherUser(), amount: 50, currency: 'USD',
+                  note: 'Cena en restaurante' })
+  };
+
+  const scenarios = [
+    { label: 'Pago con tarjeta OK', hint: 'autorizar + capturar → COMPLETED', body: () => examples.CARD() },
+    { label: 'Tarjeta rechazada', hint: 'card_id 1111… → FAILED', body: () => ({ ...examples.CARD(), card_id: '11119999' }) },
+    { label: 'Captura rechazada', hint: 'card_id 0000… → void → REVERSED', body: () => ({ ...examples.CARD(), card_id: '00001234' }) },
+    { label: 'Cuenta destino inexistente', hint: 'cuenta XX… → refund → REVERSED', body: () => ({ ...examples.BANK_TRANSFER(), recipient_account: 'XX00000000' }) },
+    { label: 'P2P OK', hint: 'debitar + acreditar → COMPLETED', body: () => examples.P2P() },
+    { label: 'P2P a cuenta bloqueada', hint: 'a 999999 → refund → REVERSED', body: () => ({ ...examples.P2P(), recipient_id: '999999', note: 'A cuenta bloqueada' }) },
+    { label: 'Fondos insuficientes', hint: '5.000.000 USD → FAILED', body: () => ({ ...examples.P2P(), amount: 5000000, note: 'Sin fondos' }) },
+    { label: 'P2P en pesos', hint: '50.000 ARS, sin conversión', body: () => ({ ...examples.P2P(), amount: 50000, currency: 'ARS', note: 'Asado del domingo' }) },
+    { label: 'P2P en libras', hint: '100 GBP: se cobra y se acredita convertido', body: () => ({ ...examples.P2P(), amount: 100, currency: 'GBP', note: 'Pago en libras' }) },
+    { label: 'Transferencia en euros', hint: '250 EUR cobrados de la cuenta principal (fx)', body: () => examples.BANK_TRANSFER() },
+    { label: 'Moneda sin cotización', hint: 'CHF → 422', body: () => ({ ...examples.P2P(), currency: 'CHF', note: 'Sin tasa' }) }
+  ];
+
+  function setType(t) {
+    type = t;
+    document.querySelectorAll('#type-tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.type === t)));
+    $('body').value = JSON.stringify(examples[t](), null, 2);
+  }
+
+  // ---------- Crear pagos ----------
+  async function send(body, key) {
+    $('key-info').textContent = 'Idempotency-Key: ' + key;
+    const out = $('response');
+    out.hidden = false;
+    out.textContent = 'Enviando…';
+    try {
+      const res = await fetch(API + '/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        body
+      });
+      const text = await res.text();
+      let pretty = text;
+      try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (_) { /* no es JSON */ }
+      const replay = res.headers.get('Idempotent-Replayed');
+      out.textContent = 'HTTP ' + res.status + (replay ? '  ·  Idempotent-Replayed: ' + replay : '') + '\n\n' + pretty;
+      if (res.ok) scheduleReload(0);
+    } catch (e) {
+      out.textContent = 'No se pudo conectar con la API: ' + e.message;
+    }
+  }
+
+  $('send').addEventListener('click', () => {
+    lastKey = crypto.randomUUID();
+    $('retry').disabled = false;
+    send($('body').value, lastKey);
+  });
+  $('retry').addEventListener('click', () => lastKey && send($('body').value, lastKey));
+  $('type-tabs').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (b) setType(b.dataset.type); });
+
+  $('scenarios').innerHTML = scenarios.map((s, i) =>
+    '<button type="button" data-sc="' + i + '"><span>' + esc(s.label) + '</span><small>' + esc(s.hint) + '</small></button>').join('');
+  $('scenarios').addEventListener('click', e => {
+    const b = e.target.closest('[data-sc]');
+    if (!b) return;
+    const body = scenarios[+b.dataset.sc].body();
+    setTypeSilently(body.type);
+    $('body').value = JSON.stringify(body, null, 2);
+    lastKey = crypto.randomUUID();
+    $('retry').disabled = false;
+    send($('body').value, lastKey);
+  });
+  function setTypeSilently(t) {
+    type = t;
+    document.querySelectorAll('#type-tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.type === t)));
+  }
+
+  // ---------- Historial ----------
+  function detail(t) {
+    if (t.type === 'CARD') return esc(t.merchant?.name) + ' <span class="muted mono">' + esc(t.card_id) + '</span>';
+    if (t.type === 'BANK_TRANSFER') return esc(t.bank_code) + ' <span class="muted mono">' + esc(t.recipient_account) + '</span>';
+    const dir = t.sender_id === user ? '→ ' + esc(t.recipient_id) : '← ' + esc(t.sender_id);
+    return dir + (t.note ? ' <span class="muted">' + esc(t.note) + '</span>' : '');
+  }
+  function amount(t) {
+    let s = esc(t.amount) + ' ' + esc(t.currency);
+    if (t.fx) s += '<br><span class="muted">cobrado ' + esc(t.fx.charged_amount) + ' ' + esc(t.fx.charged_currency) + '</span>';
+    return s;
+  }
+
+  async function loadHistory() {
+    const p = new URLSearchParams({ sort: $('f-sort').value, page, size: 15 });
+    for (const [param, el] of [['type', 'f-type'], ['status', 'f-status'], ['currency', 'f-currency'], ['q', 'f-q']]) {
+      const v = $(el).value.trim();
+      if (v) p.set(param, param === 'currency' ? v.toUpperCase() : v);
+    }
+    $('history-error').textContent = '';
+    try {
+      const res = await fetch(API + '/users/' + encodeURIComponent(user) + '/transactions?' + p);
+      const data = await res.json();
+      if (!res.ok) { $('history-error').textContent = data.detail || ('HTTP ' + res.status); return; }
+      $('rows').innerHTML = data.content.length ? data.content.map(t =>
+        '<tr data-id="' + esc(idOf(t)) + '">'
+        + '<td class="mono">' + esc(new Date(t.created_at).toLocaleString()) + '</td>'
+        + '<td>' + esc(t.type) + '</td>'
+        + '<td>' + detail(t) + '</td>'
+        + '<td class="num">' + amount(t) + '</td>'
+        + '<td><span class="chip ' + esc(t.status) + '">' + esc(t.status) + '</span></td>'
+        + '<td class="mono muted" title="' + esc(idOf(t)) + '">' + esc(idOf(t).slice(0, 8)) + '…</td></tr>'
+      ).join('') : '<tr><td colspan="6" class="empty">Sin transacciones con estos filtros.</td></tr>';
+      $('page-info').textContent = data.total_elements + ' transacciones · página ' + (data.page + 1) + ' de ' + Math.max(data.total_pages, 1);
+      $('prev').disabled = data.page === 0;
+      $('next').disabled = data.page + 1 >= data.total_pages;
+    } catch (e) {
+      $('history-error').textContent = 'No se pudo cargar el historial: ' + e.message;
+    }
+  }
+  function scheduleReload(ms) { clearTimeout(reloadTimer); reloadTimer = setTimeout(loadHistory, ms); }
+
+  ['f-type', 'f-status', 'f-sort'].forEach(id => $(id).addEventListener('change', () => { page = 0; loadHistory(); }));
+  ['f-currency', 'f-q'].forEach(id => $(id).addEventListener('input', () => { page = 0; scheduleReload(300); }));
+  $('reload').addEventListener('click', loadHistory);
+  $('prev').addEventListener('click', () => { if (page > 0) { page--; loadHistory(); } });
+  $('next').addEventListener('click', () => { page++; loadHistory(); });
+
+  // ---------- Tiempo real ----------
+  function setConn(state, text) {
+    $('conn-dot').className = 'dot ' + state;
+    $('conn-text').textContent = text;
+  }
+  function addEvent(html) {
+    const list = $('events');
+    const empty = list.querySelector('.empty');
+    if (empty) empty.remove();
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="time">' + new Date().toLocaleTimeString() + '</span><div>' + html + '</div>';
+    list.prepend(li);
+    while (list.children.length > 50) list.lastChild.remove();
+  }
+
+  function connect() {
+    if (stream) stream.close();
+    setConn('', 'Conectando…');
+    // EventSource se reconecta solo si la conexión se corta (y cuando vence a los 30 min)
+    stream = new EventSource(API + '/users/' + encodeURIComponent(user) + '/transactions/stream');
+    stream.addEventListener('connected', () => {
+      setConn('on', 'En vivo como ' + user);
+      addEvent('<span class="muted">Conectado como ' + esc(user) + '</span>');
+    });
+    stream.addEventListener('status-changed', e => {
+      const c = JSON.parse(e.data);
+      const role = c.user_id === user ? '' : ' <span class="muted">(te lo enviaron)</span>';
+      addEvent('<div class="status-line">' + esc(c.type) + ' <span class="mono muted">' + esc(c.transaction_id.slice(0, 8)) + '…</span>' + role + '</div>'
+        + '<span class="chip ' + esc(c.previous_status) + '">' + esc(c.previous_status) + '</span> → '
+        + '<span class="chip ' + esc(c.status) + '">' + esc(c.status) + '</span>');
+      const row = document.querySelector('tr[data-id="' + CSS.escape(c.transaction_id) + '"]');
+      if (row) {
+        const chip = row.querySelector('.chip');
+        chip.className = 'chip ' + c.status;
+        chip.textContent = c.status;
+        row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+      } else {
+        scheduleReload(200); // por ejemplo, un P2P que recibimos y todavía no estaba en la tabla
+      }
+    });
+    stream.onerror = () => setConn('off', 'Desconectado · reintentando…');
+  }
+
+  $('user').addEventListener('change', () => {
+    user = $('user').value;
+    page = 0;
+    setType(type);
+    $('events').innerHTML = '';
+    connect();
+    loadHistory();
+  });
+
+  setType('CARD');
+  connect();
+  loadHistory();
+})();
+</script>
+</body>
+</html>

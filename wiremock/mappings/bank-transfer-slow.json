@@ -1,0 +1,13 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST", "url": "/bank-network/transfers",
+    "bodyPatterns": [ { "matchesJsonPath": "$[?(@.bank_code == 'BANKSLOW')]" } ]
+  },
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 5000,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "transfer_id": "bt-slow" }
+  }
+}

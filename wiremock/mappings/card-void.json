@@ -1,0 +1,9 @@
+{
+  "priority": 10,
+  "request": { "method": "POST", "url": "/card-network/voids" },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "void_id": "void-{{randomValue length=8 type='ALPHANUMERIC'}}" }
+  }
+}

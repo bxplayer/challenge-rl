@@ -1,0 +1,1821 @@
+{
+  "info": {
+    "name": "Payments API",
+    "description": "Recorre la API con los ejemplos de datos del enunciado: los tres tipos de pago, consulta de estado, idempotencia, validaciones, historial, fallas con compensación, multimoneda, tiempo real y un banco caído.\n\nRequiere la API levantada (`docker compose up -d`) en `{{baseUrl}}`. Las carpetas 0 a 7 se pueden correr enteras con el Collection Runner; la 8 (SSE) y la 9 (banco caído, ~1 minuto) se ejecutan a mano.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Salud",
+      "description": "Verifica que la API esté lista. Levantarla con `docker compose up -d`.",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ],
+              "raw": "{{baseUrl}}/actuator/health"
+            },
+            "description": "`UP` cuando la API, PostgreSQL y Redis están listos."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Iniciar pagos (ejemplos del enunciado)",
+      "description": "Los tres ejemplos de datos del enunciado. Responden `202 Accepted` en `PENDING`: el pago se procesa después, de forma asíncrona. Cada request usa una `Idempotency-Key` nueva (`{{$guid}}`) y guarda el id devuelto para las consultas de la carpeta 2.",
+      "item": [
+        {
+          "name": "Pago con tarjeta",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"cardId\", body.payment_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"43211234\",\n  \"user_id\": \"113411\",\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Ejemplo 9.1. Pasos: autorizar → capturar."
+          }
+        },
+        {
+          "name": "Transferencia bancaria",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"bankId\", body.transaction_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BANK_TRANSFER\",\n  \"user_id\": \"113411\",\n  \"amount\": 250,\n  \"currency\": \"EUR\",\n  \"bank_code\": \"BANK123\",\n  \"recipient_account\": \"DE89370400440532013000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Ejemplo 9.2. Pasos: debitar al usuario → enviar a la red bancaria."
+          }
+        },
+        {
+          "name": "Transferencia P2P",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"p2pId\", body.transfer_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"113412\",\n  \"amount\": 50,\n  \"currency\": \"USD\",\n  \"note\": \"Cena en restaurante\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Ejemplo 9.3. Pasos: debitar al emisor → acreditar al receptor."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Consultar el estado",
+      "description": "`GET` de los pagos creados en la carpeta 1. Unos segundos después de crearlos ya están en `COMPLETED`.",
+      "item": [
+        {
+          "name": "Tarjeta",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Espera 3 s a que la saga procese el pago (no hace falta si se ejecuta a mano)",
+                  "setTimeout(() => {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final COMPLETED\", () => pm.expect(pm.response.json().status).to.eql(\"COMPLETED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{cardId}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{cardId}}"
+            },
+            "description": "Formato del ejemplo 9.1 (`payment_id`)."
+          }
+        },
+        {
+          "name": "Transferencia bancaria",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final COMPLETED\", () => pm.expect(pm.response.json().status).to.eql(\"COMPLETED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{bankId}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{bankId}}"
+            },
+            "description": "Formato del ejemplo 9.2 (`transaction_id`)."
+          }
+        },
+        {
+          "name": "P2P",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final COMPLETED\", () => pm.expect(pm.response.json().status).to.eql(\"COMPLETED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{p2pId}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{p2pId}}"
+            },
+            "description": "Formato del ejemplo 9.3 (`transfer_id`)."
+          }
+        },
+        {
+          "name": "Transacción inexistente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "no-existe"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/no-existe"
+            },
+            "description": "`404` en formato RFC 7807."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Idempotencia",
+      "description": "Ejecutar en orden. El primer request genera una key y la guarda en `idemKey`; los siguientes la reusan.",
+      "item": [
+        {
+          "name": "Primer intento",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"idemKey\", \"postman-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"idemTxId\", pm.response.json().payment_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"43211234\",\n  \"user_id\": \"113411\",\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Crea el pago y guarda la key usada."
+          }
+        },
+        {
+          "name": "Reintento: misma key, mismo pedido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"Es la misma transacción\", () => pm.expect(pm.response.json().payment_id).to.eql(pm.collectionVariables.get(\"idemTxId\")));",
+                  "pm.test(\"Idempotent-Replayed: true\", () => pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.eql(\"true\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"43211234\",\n  \"user_id\": \"113411\",\n  \"amount\": 100.0,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Misma key y mismo pedido (`100.00` es el mismo monto que `100`): devuelve la misma transacción con `Idempotent-Replayed: true`. No se crea un pago nuevo."
+          }
+        },
+        {
+          "name": "Misma key, otro monto",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"43211234\",\n  \"user_id\": \"113411\",\n  \"amount\": 5000,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "`422`: la key ya se usó para otro pago. Nunca se devuelve el pago viejo como si fuera el nuevo."
+          }
+        },
+        {
+          "name": "Sin Idempotency-Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"43211234\",\n  \"user_id\": \"113411\",\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "`400`: el header es obligatorio."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Validaciones",
+      "description": "Errores `400` en formato RFC 7807 (`application/problem+json`).",
+      "item": [
+        {
+          "name": "Campos inválidos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"\",\n  \"user_id\": \"113411\",\n  \"amount\": -5,\n  \"currency\": \"usd\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Todos los errores juntos, con el nombre del campo como en el JSON."
+          }
+        },
+        {
+          "name": "P2P a uno mismo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"113411\",\n  \"amount\": 50,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Regla de negocio del dominio."
+          }
+        },
+        {
+          "name": "Tipo de pago desconocido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CRYPTO\",\n  \"amount\": 10,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "`type` debe ser `CARD`, `BANK_TRANSFER` o `P2P`."
+          }
+        },
+        {
+          "name": "Campo desconocido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"43211234\",\n  \"user_id\": \"113411\",\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411,\n  \"ammount\": 100\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Un campo mal escrito es un error, no algo que se ignora."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Historial de un usuario",
+      "description": "Búsqueda, filtros, orden y paginación. Un P2P aparece en el historial del emisor y del receptor.",
+      "item": [
+        {
+          "name": "Historial de 113411",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113411",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "size",
+                  "value": "5"
+                }
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113411/transactions?size=5"
+            },
+            "description": "Las 5 más recientes."
+          }
+        },
+        {
+          "name": "Historial del receptor (113412)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113412",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "size",
+                  "value": "5"
+                }
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113412/transactions?size=5"
+            },
+            "description": "Incluye los P2P que recibió."
+          }
+        },
+        {
+          "name": "Filtrado y ordenado",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113411",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "P2P"
+                },
+                {
+                  "key": "q",
+                  "value": "restaurante"
+                },
+                {
+                  "key": "sort",
+                  "value": "amount,desc"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                }
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113411/transactions?type=P2P&q=restaurante&sort=amount,desc&size=10"
+            },
+            "description": "P2P con 'restaurante' en la nota, ordenados por monto."
+          }
+        },
+        {
+          "name": "Varios filtros",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113411",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "CARD,BANK_TRANSFER"
+                },
+                {
+                  "key": "status",
+                  "value": "COMPLETED"
+                },
+                {
+                  "key": "currency",
+                  "value": "USD,EUR"
+                },
+                {
+                  "key": "from",
+                  "value": "2024-01-01T00:00:00Z"
+                },
+                {
+                  "key": "min_amount",
+                  "value": "10"
+                },
+                {
+                  "key": "max_amount",
+                  "value": "500"
+                },
+                {
+                  "key": "sort",
+                  "value": "created_at,asc"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113411/transactions?type=CARD,BANK_TRANSFER&status=COMPLETED&currency=USD,EUR&from=2024-01-01T00:00:00Z&min_amount=10&max_amount=500&sort=created_at,asc&page=0&size=20"
+            },
+            "description": "Varios tipos y estados, rango de fechas y de monto."
+          }
+        },
+        {
+          "name": "Filtro mal escrito",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113411",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "staus",
+                  "value": "COMPLETED"
+                }
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113411/transactions?staus=COMPLETED"
+            },
+            "description": "`400`: `staus` no existe. Un filtro desconocido no se ignora, porque devolvería el historial sin filtrar."
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Fallas y compensación",
+      "description": "Datos que fuerzan cada falla en las redes simuladas (WireMock) y en las cuentas de ejemplo. Primero se crean los pagos y después se consulta su estado final.",
+      "item": [
+        {
+          "name": "Tarjeta 1111…: autorización rechazada",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"failDeclined\", body.payment_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"11119999\",\n  \"user_id\": \"113411\",\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Se rechaza el primer paso: no hay nada que deshacer → `FAILED`."
+          }
+        },
+        {
+          "name": "Tarjeta 0000…: captura rechazada",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"failCapture\", body.payment_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CARD\",\n  \"card_id\": \"00001234\",\n  \"user_id\": \"113411\",\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"merchant\": {\n    \"name\": \"Amazon\",\n    \"merchant_id\": \"12309\"\n  },\n  \"mcc_code\": 5411\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Se rechaza la captura: se anula la autorización (`void`) → `REVERSED`."
+          }
+        },
+        {
+          "name": "P2P al 999999: crédito rechazado",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"failBlocked\", body.transfer_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"999999\",\n  \"amount\": 50,\n  \"currency\": \"USD\",\n  \"note\": \"Cena en restaurante\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "La cuenta del receptor está bloqueada: se devuelve el débito al emisor (`refund`) → `REVERSED`."
+          }
+        },
+        {
+          "name": "P2P sin fondos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"failFunds\", body.transfer_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113412\",\n  \"recipient_id\": \"113411\",\n  \"amount\": 900000,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "113412 no tiene 900.000 USD: el débito se rechaza → `FAILED`."
+          }
+        },
+        {
+          "name": "Transferencia a cuenta XX…",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"failAccount\", body.transaction_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BANK_TRANSFER\",\n  \"user_id\": \"113411\",\n  \"amount\": 250,\n  \"currency\": \"EUR\",\n  \"bank_code\": \"BANK123\",\n  \"recipient_account\": \"XX00000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "El banco rechaza la cuenta destino: se devuelve el débito → `REVERSED`."
+          }
+        },
+        {
+          "name": "Estado: tarjeta 1111…",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Espera 5 s a que la saga procese el pago (no hace falta si se ejecuta a mano)",
+                  "setTimeout(() => {}, 5000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final FAILED\", () => pm.expect(pm.response.json().status).to.eql(\"FAILED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{failDeclined}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{failDeclined}}"
+            },
+            "description": "Esperado: `FAILED`."
+          }
+        },
+        {
+          "name": "Estado: tarjeta 0000…",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final REVERSED\", () => pm.expect(pm.response.json().status).to.eql(\"REVERSED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{failCapture}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{failCapture}}"
+            },
+            "description": "Esperado: `REVERSED`."
+          }
+        },
+        {
+          "name": "Estado: P2P al 999999",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final REVERSED\", () => pm.expect(pm.response.json().status).to.eql(\"REVERSED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{failBlocked}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{failBlocked}}"
+            },
+            "description": "Esperado: `REVERSED`."
+          }
+        },
+        {
+          "name": "Estado: P2P sin fondos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final FAILED\", () => pm.expect(pm.response.json().status).to.eql(\"FAILED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{failFunds}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{failFunds}}"
+            },
+            "description": "Esperado: `FAILED`."
+          }
+        },
+        {
+          "name": "Estado: cuenta XX…",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado final REVERSED\", () => pm.expect(pm.response.json().status).to.eql(\"REVERSED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{failAccount}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{failAccount}}"
+            },
+            "description": "Esperado: `REVERSED`."
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Multimoneda",
+      "description": "Las cuentas son solo en pesos (ARS) y dólares (USD): 113411 tiene USD (principal) y ARS; 113412, ARS (principal) y USD. Un pago en otra moneda se cobra de la cuenta principal con una cotización que se congela al crear el pago (bloque `fx`). En un P2P, el receptor lo cobra en su cuenta de esa moneda o, si no la tiene, convertido a su cuenta principal.",
+      "item": [
+        {
+          "name": "P2P en pesos (sin conversión)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"Sin conversión\", () => pm.expect(pm.response.json().fx).to.be.undefined);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"113412\",\n  \"amount\": 50000,\n  \"currency\": \"ARS\",\n  \"note\": \"Asado del domingo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "113411 tiene cuenta en pesos: se debita en ARS y 113412 lo recibe en su cuenta ARS. No hay bloque `fx`."
+          }
+        },
+        {
+          "name": "P2P en libras desde una cuenta en dólares",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"Trae la conversión\", () => pm.expect(pm.response.json().fx.charged_currency).to.eql(\"USD\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"113412\",\n  \"amount\": 100,\n  \"currency\": \"GBP\",\n  \"note\": \"Pago en libras\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "La respuesta trae `fx`: `charged_amount` en USD, `rate` y la fecha de la tasa."
+          }
+        },
+        {
+          "name": "Moneda sin cotización (CHF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"113412\",\n  \"amount\": 100,\n  \"currency\": \"CHF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "`422`: no hay tasa para convertir."
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Tiempo real (SSE)",
+      "description": "No correr esta carpeta en el Collection Runner: el stream queda abierto. Abrir el stream con Send, y desde otra pestaña ejecutar \"Crear un P2P\": se ven llegar los eventos `PROCESSING` y `COMPLETED`.",
+      "item": [
+        {
+          "name": "Stream de 113411",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/event-stream"
+              }
+            ],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113411",
+                "transactions",
+                "stream"
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113411/transactions/stream"
+            },
+            "description": "Server-Sent Events: primero `connected`, después un `status-changed` por cada cambio de estado de sus pagos (incluidos los P2P que recibe). Un `:ping` cada 15 s mantiene viva la conexión."
+          }
+        },
+        {
+          "name": "Stream de 113412 (receptor)",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/event-stream"
+              }
+            ],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "113412",
+                "transactions",
+                "stream"
+              ],
+              "raw": "{{baseUrl}}/api/v1/users/113412/transactions/stream"
+            },
+            "description": "El receptor de un P2P también recibe los cambios."
+          }
+        },
+        {
+          "name": "Crear un P2P",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"P2P\",\n  \"sender_id\": \"113411\",\n  \"recipient_id\": \"113412\",\n  \"amount\": 5,\n  \"currency\": \"USD\",\n  \"note\": \"En vivo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Ejecutar con los streams abiertos."
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Banco caído (tarda ~1 minuto)",
+      "description": "El banco responde 503. El consumer reintenta con espera creciente (1 s, 2 s, 4 s… hasta 30 s), el mensaje va a `transactions.created.DLT` y la saga devuelve el débito → `REVERSED`. Consultar el estado un minuto después de crearlo.",
+      "item": [
+        {
+          "name": "Transferencia a BANKDOWN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"bankDownId\", body.transaction_id);",
+                  "pm.test(\"Queda en PENDING\", () => pm.expect(body.status).to.eql(\"PENDING\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BANK_TRANSFER\",\n  \"user_id\": \"113411\",\n  \"amount\": 250,\n  \"currency\": \"EUR\",\n  \"bank_code\": \"BANKDOWN\",\n  \"recipient_account\": \"DE89370400440532013000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions"
+            },
+            "description": "Crea el pago."
+          }
+        },
+        {
+          "name": "Estado (después de ~1 minuto)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transactions",
+                "{{bankDownId}}"
+              ],
+              "raw": "{{baseUrl}}/api/v1/transactions/{{bankDownId}}"
+            },
+            "description": "Mientras reintenta sigue en `PROCESSING`; al darse por vencido, `REVERSED`."
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "cardId",
+      "value": ""
+    },
+    {
+      "key": "bankId",
+      "value": ""
+    },
+    {
+      "key": "p2pId",
+      "value": ""
+    },
+    {
+      "key": "idemKey",
+      "value": ""
+    },
+    {
+      "key": "idemTxId",
+      "value": ""
+    },
+    {
+      "key": "failDeclined",
+      "value": ""
+    },
+    {
+      "key": "failCapture",
+      "value": ""
+    },
+    {
+      "key": "failBlocked",
+      "value": ""
+    },
+    {
+      "key": "failFunds",
+      "value": ""
+    },
+    {
+      "key": "failAccount",
+      "value": ""
+    },
+    {
+      "key": "bankDownId",
+      "value": ""
+    }
+  ]
+}

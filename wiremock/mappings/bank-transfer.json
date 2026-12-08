@@ -1,0 +1,9 @@
+{
+  "priority": 10,
+  "request": { "method": "POST", "url": "/bank-network/transfers" },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "transfer_id": "bt-{{randomValue length=8 type='ALPHANUMERIC'}}" }
+  }
+}

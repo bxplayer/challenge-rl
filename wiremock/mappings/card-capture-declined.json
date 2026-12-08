@@ -1,0 +1,12 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST", "url": "/card-network/captures",
+    "bodyPatterns": [ { "matchesJsonPath": "$[?(@.authorization_id =~ /^auth-0000.*/)]" } ]
+  },
+  "response": {
+    "status": 402,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "reason": "capture declined by issuer" }
+  }
+}
