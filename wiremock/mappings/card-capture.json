@@ -1,0 +1,9 @@
+{
+  "priority": 10,
+  "request": { "method": "POST", "url": "/card-network/captures" },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "capture_id": "cap-{{randomValue length=8 type='ALPHANUMERIC'}}" }
+  }
+}

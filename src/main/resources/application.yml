@@ -1,0 +1,138 @@
+spring:
+  application:
+    name: payments-api
+
+  # Mismos valores por defecto que docker-compose: corre en local sin configurar nada.
+  # En Docker se sobreescriben con variables de entorno (por ejemplo DB_HOST=postgres).
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:payments}
+    username: ${DB_USER:payments}
+    password: ${DB_PASSWORD:payments}
+
+  jpa:
+    # Libera la conexión al terminar la transacción, no al terminar el request
+    open-in-view: false
+    hibernate:
+      # El esquema lo maneja Flyway; Hibernate solo verifica que coincida
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+
+  web:
+    # Mensajes de error siempre en inglés, sin depender del idioma de la JVM ni del cliente
+    locale: en
+    locale-resolver: fixed
+
+  jackson:
+    # Los records usan camelCase en Java y el JSON sale en snake_case, como en el enunciado
+    property-naming-strategy: SNAKE_CASE
+    deserialization:
+      # Un campo mal escrito ("ammount") es un error, no algo que se ignora en silencio
+      fail-on-unknown-properties: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Timeouts cortos: si Redis tarda o no está, se sigue solo con Postgres
+      timeout: 200ms
+      connect-timeout: 200ms
+
+  kafka:
+    # En Docker se usa el listener interno (kafka:29092); desde el host, localhost:9092
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # El broker confirma recién cuando el mensaje quedó en todas las réplicas sincronizadas
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        # Un reintento de red no duplica el mensaje ni lo desordena dentro de la partición
+        enable.idempotence: true
+        # Si Kafka no está, el envío falla en segundos (el evento sigue en el outbox y se reintenta)
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 15000
+    consumer:
+      # Un grupo nuevo empieza desde el principio del topic: no se pierden eventos publicados antes de arrancar
+      auto-offset-reset: earliest
+      # El offset lo confirma el listener después de procesar, no un timer en segundo plano
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      # Confirma el offset después de procesar cada mensaje: si la app se cae antes, Kafka lo vuelve a entregar
+      ack-mode: record
+
+payments:
+  processor:
+    # Consumer de transactions.created que corre la saga (grupo payments-processor)
+    enabled: true
+    # Hilos consumidores por instancia; con 6 particiones, 2 instancias de 3 hilos reparten todo el trabajo
+    concurrency: 3
+    # Si la saga no puede avanzar (un sistema no responde), se reintenta el mensaje con espera creciente:
+    # 1 s, 2 s, 4 s, 8 s... hasta max-elapsed. Después va a la DLT y la saga se da por vencida
+    retry:
+      initial-interval: 1s
+      multiplier: 2
+      max-interval: 10s
+      max-elapsed: 30s
+  outbox:
+    relay:
+      enabled: true
+      # Cada cuánto busca eventos pendientes; si el lote viene lleno, sigue sin esperar
+      interval: 500ms
+      batch-size: 100
+      # Cuánto espera la confirmación de Kafka antes de hacer rollback y reintentar en el próximo turno
+      send-timeout: 10s
+  notifier:
+    # Consumer de transactions.status-changed que avisa por SSE (un grupo por instancia: broadcast)
+    enabled: true
+  sse:
+    # Una conexión SSE dura hasta esto; después el navegador (EventSource) se reconecta solo
+    timeout: 30m
+    # Comentario periódico para que proxies y balanceadores no corten una conexión que parece inactiva
+    heartbeat: 15s
+  kafka:
+    topics:
+      # Los crea kafka-init en docker-compose (la auto-creación está apagada en el broker)
+      transaction-created: transactions.created
+      status-changed: transactions.status-changed
+      transaction-created-dlt: transactions.created.DLT
+  gateways:
+    # Sistemas de terceros. En local y en Docker los simula WireMock
+    card-network:
+      base-url: ${CARD_NETWORK_URL:http://localhost:8089}
+      connect-timeout: 1s
+      read-timeout: 2s
+    bank-network:
+      base-url: ${BANK_NETWORK_URL:http://localhost:8089}
+      connect-timeout: 1s
+      read-timeout: 2s
+    # Circuit breaker por red. Los reintentos no están acá: los hace el consumer (payments.processor.retry)
+    resilience:
+      # Si la mitad de las últimas 10 llamadas fallaron, el circuito se abre y se falla al instante por 10 s
+      failure-rate-threshold: 50
+      sliding-window-size: 10
+      open-duration: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          # Lista para recibir tráfico si responde la base. Redis y Kafka quedan afuera a propósito:
+          # sin Redis la app funciona igual (más lenta), y sin Kafka los eventos esperan en el outbox.
+          include: readinessState,db
+
+logging:
+  level:
+    # El cliente de Kafka vuelca toda su configuración en INFO cada vez que conecta; solo interesan los problemas
+    org.apache.kafka: WARN

@@ -1,0 +1,9 @@
+{
+  "priority": 10,
+  "request": { "method": "POST", "url": "/card-network/authorizations" },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "authorization_id": "auth-{{jsonPath request.body '$.card_id'}}-{{randomValue length=8 type='ALPHANUMERIC'}}" }
+  }
+}

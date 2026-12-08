@@ -1,0 +1,8 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST", "url": "/bank-network/transfers",
+    "bodyPatterns": [ { "matchesJsonPath": "$[?(@.bank_code == 'BANKDOWN')]" } ]
+  },
+  "response": { "status": 503 }
+}

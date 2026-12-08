@@ -1,0 +1,12 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST", "url": "/bank-network/transfers",
+    "bodyPatterns": [ { "matchesJsonPath": "$[?(@.recipient_account =~ /^XX.*/)]" } ]
+  },
+  "response": {
+    "status": 422,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "reason": "account not found" }
+  }
+}
