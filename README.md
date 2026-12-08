@@ -31,6 +31,10 @@ Levanta la infraestructura y la API. La primera vez descarga imágenes y compila
 unos minutos. Cuando `docker compose ps` muestra `app` como `healthy`, la API está lista en
 http://localhost:8080.
 
+**Para probarla desde el navegador, abrir la consola web en http://localhost:3000.** Ahí se elige un usuario,
+se crean pagos con los ejemplos del enunciado o con escenarios de falla de un clic, y se ve el historial y cada
+cambio de estado en vivo. Más detalles en [Con la consola web](#con-la-consola-web).
+
 ## Arquitectura
 
 Un **monolito modular** con arquitectura hexagonal: un solo deployable que se puede correr en N instancias detrás
