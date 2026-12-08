@@ -2,6 +2,7 @@ package com.challenge.payments.domain.model;
 
 import com.challenge.payments.domain.exception.DomainValidationException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Currency;
 
 public record Money(BigDecimal amount, Currency currency) {
@@ -23,7 +24,23 @@ public record Money(BigDecimal amount, Currency currency) {
         return new Money(amount, toCurrency(currencyCode));
     }
 
-    private static Currency toCurrency(String code) {
+    /**
+     * Convierte a la moneda de destino de la tasa, con los decimales de esa moneda y redondeo bancario
+     * (HALF_EVEN: un 5 exacto va al par más cercano, así el redondeo no sesga hacia arriba al acumular operaciones).
+     */
+    public Money convert(ExchangeRate rate) {
+        Require.notNull(rate, "rate");
+        Require.isTrue(rate.from().equals(currency), "cannot convert %s with a %s->%s rate".formatted(
+                currency.getCurrencyCode(), rate.from().getCurrencyCode(), rate.to().getCurrencyCode()));
+        BigDecimal converted = amount.multiply(rate.rate())
+                .setScale(rate.to().getDefaultFractionDigits(), RoundingMode.HALF_EVEN);
+        Require.isTrue(converted.signum() > 0, "%s %s is too small to convert to %s".formatted(
+                amount.toPlainString(), currency.getCurrencyCode(), rate.to().getCurrencyCode()));
+        return new Money(converted, rate.to());
+    }
+
+    /** Moneda ISO 4217 a partir de su código; un código inválido es un error de validación. */
+    static Currency toCurrency(String code) {
         Require.notNull(code, "currency");
         try {
             return Currency.getInstance(code);

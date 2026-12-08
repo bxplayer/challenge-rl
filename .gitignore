@@ -27,3 +27,6 @@ target/
 
 # Sistema operativo
 .DS_Store
+
+# Archivos temporales de editores (vim)
+*.swp
