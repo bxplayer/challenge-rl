@@ -17,10 +17,6 @@ public class HttpCardNetwork implements CardNetwork {
         this.http = new GatewayHttp(endpoint, resilience, "card network");
     }
 
-    GatewayHttp http() {
-        return http;
-    }
-
     @Override
     public GatewayResult authorize(OperationReference reference, String cardId, Money amount, Merchant merchant,
                                    int mccCode) {

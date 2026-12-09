@@ -110,10 +110,6 @@ public class TransactionEntity {
         return userId;
     }
 
-    String getCounterpartyId() {
-        return counterpartyId;
-    }
-
     BigDecimal getAmount() {
         return amount;
     }

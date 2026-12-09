@@ -16,10 +16,6 @@ public class HttpBankNetwork implements BankNetwork {
         this.http = new GatewayHttp(endpoint, resilience, "bank network");
     }
 
-    GatewayHttp http() {
-        return http;
-    }
-
     @Override
     public GatewayResult send(OperationReference reference, String bankCode, String recipientAccount, Money amount) {
         var body = new TransferRequest(bankCode, recipientAccount, amount.amount(), amount.currency().getCurrencyCode());

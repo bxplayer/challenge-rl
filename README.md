@@ -9,8 +9,7 @@ WireMock
 
 **Contenido:** [Levantar todo](#levantar-todo) · [Arquitectura](#arquitectura) · [Cómo escala](#cómo-escala) · [Probar la API](#probar-la-api) ·
 [Servicios](#servicios) · [Tests](#tests) · [Decisiones técnicas](#decisiones-técnicas) ·
-[Librerías](#librerías-y-por-qué) · [Rendimiento](#rendimiento-del-historial-medido) ·
-[Límites conocidos](#límites-conocidos-y-próximos-pasos) · [Cómo se cubre el enunciado](#cómo-se-cubre-el-enunciado)
+[Librerías](#librerías-y-por-qué) · [Cómo se cubre el enunciado](#cómo-se-cubre-el-enunciado)
 
 ## Requisitos
 
@@ -111,7 +110,7 @@ estado que otra necesite: el estado vive en PostgreSQL, Redis y Kafka.
 | **API REST** | Cualquier instancia atiende cualquier request. La idempotencia la resuelve la clave primaria en PostgreSQL, no la memoria de una instancia. | Las conexiones a PostgreSQL. |
 | **Outbox Relay** | Todas las instancias publican a la vez: `SKIP LOCKED` hace que cada una tome un lote distinto, sin esperar a las otras. | Un lote de 100 eventos cada 500 ms por instancia; si el lote viene lleno, sigue sin esperar. |
 | **Processor** | Kafka reparte las 6 particiones de `transactions.created` entre las instancias del grupo (3 hilos por instancia). Todos los eventos de una transacción van a la misma partición, así que se procesan en orden. | Hasta 6 procesadores en paralelo: para más, se suman particiones. |
-| **Notifier (SSE)** | Cada instancia recibe todos los cambios y avisa a las conexiones que tiene, sin sticky session. Una conexión abierta no ocupa un hilo del servidor. | Cada instancia lee todos los cambios, aunque no tenga al usuario (ver límites). |
+| **Notifier (SSE)** | Cada instancia recibe todos los cambios y avisa a las conexiones que tiene, sin sticky session. Una conexión abierta no ocupa un hilo del servidor. | Cada instancia lee todos los cambios, aunque no tenga al usuario. |
 | **Llamadas externas** | Fuera de las transacciones de la base: una red lenta no deja conexiones tomadas. El circuit breaker corta las llamadas a una red caída. | El circuito es por instancia y por red. |
 
 **Separar la API del procesamiento.** Los roles ya están aislados y se apagan con una propiedad
@@ -124,7 +123,7 @@ cuidarlo:
 - Las transacciones de la base son cortas: nunca esperan a una red externa.
 - El débito es un único `UPDATE` condicionado, sin locks explícitos.
 - Los reintentos de un `POST` los responde Redis sin abrir una transacción.
-- El historial usa índices (medido con 200.000 filas, ver [Rendimiento](#rendimiento-del-historial-medido)).
+- El historial se resuelve con índices.
 
 Próximos pasos si crece: réplicas de lectura para `GET` y el historial, paginación por cursor, y particionar
 `transactions` por fecha.
@@ -605,14 +604,14 @@ docker compose down -v   # además borra los volúmenes (datos de Postgres y Kaf
 | **Strategy (`PaymentProcessor`)** | Cada tipo declara sus pasos y compensaciones. Un medio de pago nuevo es una clase nueva, sin tocar la saga. | — |
 | **Cuaderno de la saga (`transaction_steps`)** | Cada paso se anota con su resultado y su referencia. Al reprocesar, los pasos anotados se saltean: nunca se autoriza ni se debita dos veces. Por eso no hace falta una inbox. | Una fila por paso. Un consumidor futuro con efectos no idempotentes (por ejemplo, mandar un mail) sí necesitaría inbox. |
 | **Llamadas externas fuera de las transacciones de la base** | Una red lenta no deja conexiones de la base tomadas. Si la app cae entre la respuesta y la anotación, el paso se repite con la misma referencia y la red devuelve la misma respuesta. | Exige que las redes externas sean idempotentes por referencia. |
-| **Reintentos en un solo lugar + circuit breaker** | Un sistema que no responde se reintenta solo en el consumer: sumar reintentos en el adaptador multiplicaría las llamadas (3 por cada vuelta del consumer). El adaptador solo tiene timeouts y un circuit breaker por red (Resilience4j), para fallar rápido cuando una red está caída en vez de ocupar hilos esperando timeouts. | El primer reintento tarda 1 s en vez de 200 ms. El circuito es por red, no por banco (ver límites). |
-| **Reintentos del consumer, DLT y "darse por vencido"** | Espera creciente (1 s, 2 s, 4 s… hasta 30 s). Al agotarse, el mensaje va a `transactions.created.DLT` con la causa en los headers y la saga deshace lo hecho: ningún pago queda colgado en `PROCESSING`. El mensaje queda en la DLT aunque la saga haya cerrado el pago: es el registro de qué pagos se dieron por vencidos y por qué, y la base para alertas. | Reintentos bloqueantes por partición (ver límites). |
+| **Reintentos en un solo lugar + circuit breaker** | Un sistema que no responde se reintenta solo en el consumer: sumar reintentos en el adaptador multiplicaría las llamadas (3 por cada vuelta del consumer). El adaptador solo tiene timeouts y un circuit breaker por red (Resilience4j), para fallar rápido cuando una red está caída en vez de ocupar hilos esperando timeouts. | El primer reintento tarda 1 s en vez de 200 ms. El circuito es por red, no por banco. |
+| **Reintentos del consumer, DLT y "darse por vencido"** | Espera creciente (1 s, 2 s, 4 s… hasta 30 s). Al agotarse, el mensaje va a `transactions.created.DLT` con la causa en los headers y la saga deshace lo hecho: ningún pago queda colgado en `PROCESSING`. El mensaje queda en la DLT aunque la saga haya cerrado el pago: es el registro de qué pagos se dieron por vencidos y por qué, y la base para alertas. | Reintentos bloqueantes por partición. |
 | **`Money` con `BigDecimal`** | ISO 4217, con los decimales de cada moneda y redondeo bancario (`HALF_EVEN`), que no sesga al acumular operaciones. Nunca `double`. | — |
 | **Cotización congelada** | Se calcula al crear el pago y se guarda con él: el débito, la devolución y un reintento del `POST` usan el mismo monto aunque la tasa cambie. | — |
-| **Tasas contra USD como pivote** | Se guardan N tasas en lugar de N²; inversas y cruzadas se calculan. Están detrás de un puerto (`ExchangeRateProvider`): cambiar a un proveedor real es otro adaptador. | La tabla es fija y no vence (ver límites). |
+| **Tasas contra USD como pivote** | Se guardan N tasas en lugar de N²; inversas y cruzadas se calculan. Están detrás de un puerto (`ExchangeRateProvider`): cambiar a un proveedor real es otro adaptador. | La tabla es fija y no vence. |
 | **Cuentas solo en ARS y USD; tarjeta sin conversión** | Los pagos se aceptan en cualquier moneda con cotización, pero las cuentas son solo en pesos y dólares (`CHECK` en la base). Transferencia y P2P debitan la cuenta en la moneda del pago o, si no existe, la principal convertida. El receptor de un P2P cobra en su cuenta de esa moneda o, si no la tiene, convertido a su principal. La tarjeta no pasa por el ledger: la plata está en el banco emisor y convierte la red. | La tasa del receptor se toma al acreditar y no se congela: es el último paso y nunca se devuelve; el monto acreditado queda en `ledger_entries`. |
 | **Ledger con débito condicionado** | Un único `UPDATE … WHERE balance >= monto` resuelve la concurrencia sin locks explícitos; el `CHECK (balance >= 0)` es la última barrera. Cada movimiento (también los rechazos) se anota con su referencia como clave primaria: un reintento recibe la misma respuesta. | Los movimientos nunca se borran. |
-| **SSE con broadcast** | HTTP estándar, unidireccional, con reconexión automática del navegador. Cada instancia guarda sus conexiones en memoria y recibe todos los cambios: avisa la que tiene al usuario, sin sticky sessions. | Con muchas instancias conviene enrutar (ver límites). |
+| **SSE con broadcast** | HTTP estándar, unidireccional, con reconexión automática del navegador. Cada instancia guarda sus conexiones en memoria y recibe todos los cambios: avisa la que tiene al usuario, sin sticky sessions. | Con muchas instancias conviene enrutar. |
 | **Notificación de mejor esfuerzo** | El estado vive en PostgreSQL y siempre se puede consultar con `GET`. El notifier arranca en `latest`, sin reintentos ni DLT. | Un aviso que llega con el cliente desconectado se pierde; al reconectar, el frontend vuelve a pedir el estado. |
 
 ## Librerías y por qué
@@ -633,40 +632,6 @@ docker compose down -v   # además borra los volúmenes (datos de Postgres y Kaf
 No se usa Lombok ni MapStruct: los DTOs y los value objects son `record` de Java y el mapper está escrito a mano, para que no haya
 código generado que explicar.
 
-## Rendimiento del historial (medido)
-
-Medido con `EXPLAIN ANALYZE` sobre el SQL que genera Hibernate, con **200.008 transacciones**: 5.000 usuarios con
-~34 transacciones cada uno y un usuario "pesado" con 30.000.
-
-| Consulta | Plan de PostgreSQL | Tiempo |
-|---|---|---|
-| Usuario normal, página 0 | BitmapOr de los índices `(user_id, created_at)` y `(counterparty_id, created_at)` + top-N | 0,5 ms |
-| Usuario pesado (30.000), página 0 | BitmapOr + top-N heapsort | 13 ms |
-| Usuario pesado, página 1000 (`OFFSET 20000`) | BitmapOr + orden en disco | 41 ms |
-| Usuario pesado + búsqueda de texto | BitmapOr + filtro sobre sus filas | 36 ms |
-
-Los índices se usan siempre: el filtro `user_id = X OR counterparty_id = X` (un P2P aparece al emisor y al
-receptor) combina los dos índices y nunca recorre la tabla. Todas las consultas responden en menos de 50 ms con
-un usuario 700 veces más grande que el promedio, así que no se agregaron más índices. Si el volumen por usuario
-crece: paginación por cursor (keyset), una tabla de participantes con un índice ya ordenado, y `pg_trgm` o un
-motor de búsqueda para el texto.
-
-## Límites conocidos y próximos pasos
-
-| Límite | Por qué se aceptó | Próximo paso |
-|---|---|---|
-| El circuit breaker es por red, no por banco: un banco caído frena las transferencias a todos. | Alcanza para mostrar el patrón con un solo simulador. | Un circuito por `bank_code`. |
-| Los reintentos del consumer son bloqueantes: mientras espera, su partición no avanza. | Simple y conserva el orden por transacción. | Topics de reintento no bloqueantes (`@RetryableTopic`). |
-| El relay hace polling cada 500 ms. | Sin infraestructura extra. | CDC con Debezium. |
-| Las tasas son una tabla fija cargada por migración, sin vencimiento. | Alcanza para mostrar la conversión y la cotización congelada. | Un adaptador de `ExchangeRateProvider` contra un proveedor real, rechazando cotizaciones viejas. |
-| El filtro de monto del historial compara montos nominales (100 USD y 100 EUR valen lo mismo). | El filtro opera sobre lo que pidió el cliente, en su moneda. | Guardar un monto equivalente en una moneda de referencia al crear el pago. |
-| Las cuentas se cargan por migración; no hay endpoints de cuentas ni depósitos. | El enunciado pide pagos, no gestión de cuentas. | Endpoints que escriban en el mismo libro de movimientos. |
-| La DLT no tiene consumidor ni alertas: se revisa a mano en Kafka UI. | Los mensajes que llegan ahí ya tienen su transacción en un estado final. | Alertas sobre la DLT y sobre `COMPENSATION_FAILED`, y una herramienta de reproceso. |
-| SSE no recupera los avisos perdidos durante una reconexión (`Last-Event-ID` no se usa). | El estado se recupera con `GET`; la notificación es una comodidad. | Guardar los últimos eventos por usuario y reenviar los posteriores a `Last-Event-ID`. |
-| Broadcast: cada instancia lee todos los cambios aunque no tenga al usuario. | Con pocas instancias el costo es despreciable. | Registrar en Redis qué instancia tiene a cada usuario y enrutar. |
-| No hay tests de integración automáticos con la infraestructura real. | El flujo completo se prueba con Docker Compose, la colección de Postman y la consola web. | Tests con Testcontainers (PostgreSQL, Kafka, Redis) en CI. |
-| La API no tiene autenticación: cualquiera puede leer el historial o el stream de cualquier `user_id`. | Fuera del alcance del enunciado. | OAuth2 / JWT, tomando el usuario del token en lugar de la URL. |
-
 ## Cómo se cubre el enunciado
 
 | Pide el enunciado | Cómo se resuelve | Dónde |
@@ -679,7 +644,7 @@ motor de búsqueda para el texto.
 | Integración con un frontend en tiempo real | SSE por usuario, con broadcast entre instancias; historial y estado por `GET` | [Tiempo real](#tiempo-real-sse) |
 | Java 11 o 17 con Spring Boot y librerías justificadas | Java 17, Spring Boot 4.1 | [Librerías](#librerías-y-por-qué) |
 | Fácil de extender con nuevos tipos | `PaymentProcessor` por tipo (Strategy); la saga no cambia | [Arquitectura](#arquitectura) |
-| Escalabilidad y rendimiento | Instancias sin estado detrás de un balanceador, Kafka con 6 particiones, relay con `SKIP LOCKED`, historial medido con 200.000 filas | [Cómo escala](#cómo-escala) · [Rendimiento](#rendimiento-del-historial-medido) |
+| Escalabilidad y rendimiento | Instancias sin estado detrás de un balanceador, Kafka con 6 particiones, relay con `SKIP LOCKED`, historial con índices | [Cómo escala](#cómo-escala) |
 | Multimoneda y tasas de cambio | Cuentas por moneda, tasas contra USD, cotización congelada, `BigDecimal` con `HALF_EVEN` | [Cuentas y multimoneda](#cuentas-y-multimoneda) |
 | Diagramas y servicios involucrados | Diagrama de componentes, de secuencia y de estados; tabla de servicios | [Arquitectura](#arquitectura) · [Servicios](#servicios) |
 | Instrucciones para ejecutar y probar | Docker Compose, colección de Postman, consola web, `curl` de ejemplo y `./mvnw test` | [Levantar todo](#levantar-todo) · [Tests](#tests) |
